@@ -9,9 +9,9 @@ using System.Threading.Tasks;
 namespace OpenTK.Core.Utility
 {
     /// <summary>
-    /// A logger that uses <see cref="Debug"/> to write messages to the debug log.
+    /// A logger that uses <see cref="Trace"/> to write messages to the debug log.
     /// </summary>
-    public class DebugLogger : ILogger
+    public class TraceLogger : ILogger
     {
         /// <inheritdoc />
         public LogLevel Filter { get; set; } = LogLevel.Debug;
@@ -23,13 +23,13 @@ namespace OpenTK.Core.Utility
                 return;
             }
 
-            Debug.Write($"[{level}] {member} {Path.GetFileName(filePath)}:{lineNumber} ");
-            Debug.WriteLine(str);
+            Trace.Write($"[{level}] {member} {Path.GetFileName(filePath)}:{lineNumber} ");
+            Trace.WriteLine(str);
         }
 
         void ILogger.Flush()
         {
-            Debug.Flush();
+            Trace.Flush();
         }
     }
 }

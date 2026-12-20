@@ -494,7 +494,7 @@ namespace Bejeweled
             int major = GL.GetInteger(GetPName.MajorVersion);
             int minor = GL.GetInteger(GetPName.MinorVersion);
             bool BC6HSupported = (major > 4 || (major == 4 && minor >= 2)) || IsExtensionSupported("ARB_texture_compression_bptc") || IsExtensionSupported("GL_ARB_texture_compression_bptc");
-
+            
             int bytesPerPixel;
             int blockSize;
             SizedInternalFormat internalFormat;
@@ -1218,9 +1218,11 @@ namespace Bejeweled
 
             BrdfLUT = Texture.LoadTexture("./Assets/Textures/dancing_hall_4kBrdf.dds");
 
+            var watch2 = Stopwatch.StartNew();
             EnvironmentMap = Cubemap.LoadCubemap("./Assets/Textures/dancing_hall_4kEnvHDR.dds");
             IrradianceMap = Cubemap.LoadCubemap("./Assets/Textures/dancing_hall_4kDiffuseHDR.dds");
             PrefilteredEnvironmentMap = Cubemap.LoadCubemap("./Assets/Textures/dancing_hall_4kSpecularHDR.dds");
+            Logger.LogInfo($"Loading environment maps took: {watch2.Elapsed.TotalMilliseconds}ms");
 
             ParticleTexture = Texture.LoadTexture("./Assets/Textures/particle.dds");
 

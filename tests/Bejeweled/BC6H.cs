@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics.X86;
 using System.Text;
 
 namespace Bejeweled
@@ -40,35 +41,78 @@ namespace Bejeweled
         {
             public byte B;
 
+
             [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
-            public uint GetBits([ConstantExpected(Min = 0, Max = 127)] int start, [ConstantExpected(Min = 1, Max = 32)] int bits)
+            public uint GetBitsOld([ConstantExpected(Min = 0, Max = 127)] byte start, [ConstantExpected(Min = 1, Max = 32)] byte bits)
             {
                 Debug.Assert(start + bits <= 128);
-                Debug.Assert(bits <= 32);
+
+                ReadOnlySpan<byte> span = this;
+                ReadOnlySpan<uint> span2 = MemoryMarshal.Cast<byte, uint>(span);
+
+                int wordIndex = (int)(start / 32);
+                start -= (byte)(wordIndex * 32);
 
                 uint value = 0;
 
-                int bitsRead = 0;
+                byte bitsRead = byte.Min((byte)(32 - (start % 32)), bits);
+                value = (uint)BitFieldExtract(span2[wordIndex], (byte)start, (byte)bitsRead);
+                bits -= bitsRead;
+                start = 0;
 
-                int si = start / 8;
-                int sf = start % 8;
-                int sb = Math.Min(8 - sf, bits);
-                uint smask = ((0b1u << sb) - 1) << sf;
-
-                value |= (this[si] & smask) >>> sf;
-                bitsRead = sb;
-
-                while (bitsRead != bits)
+                if (bits > 0)
                 {
-                    si += 1;
-                    sf = 0;
-                    sb = Math.Min(8, bits - bitsRead);
-                    smask = (0b1u << sb) - 1;
-                    value |= (this[si] & smask) << bitsRead;
-                    bitsRead += sb;
+                    value |= (uint)BitFieldExtract(span2[wordIndex + 1], 0, (byte)bits) << (int)bitsRead;
                 }
 
                 return value;
+
+                [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
+                static uint BitFieldExtract(uint value, byte start, byte length)
+                {
+                    /*if (Bmi1.IsSupported)
+                        return Bmi1.BitFieldExtract(value, start, length);
+                    else*/
+                    {
+                        uint mask = (1u << length) - 1;
+                        return (value >> start) & mask;
+                    }
+                }
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
+            public readonly uint GetBits([ConstantExpected(Min = 0, Max = 127)] byte start, [ConstantExpected(Min = 1, Max = 32)] byte bits)
+            {
+                Debug.Assert(start + bits <= 128);
+
+                ReadOnlySpan<byte> span = this;
+                ReadOnlySpan<ulong> span2 = MemoryMarshal.Cast<byte, ulong>(span);
+
+                int wordIndex = (int)(start / 64);
+                start -= (byte)(wordIndex * 64);
+
+                uint value = 0;
+                byte bitsRead = byte.Min((byte)(64 - (start % 64)), bits);
+                value = BitFieldExtract(span2[wordIndex], (byte)start, (byte)bitsRead);
+                bits -= bitsRead;
+                start = 0;
+
+                if (bits > 0)
+                {
+                    value |= BitFieldExtract(span2[wordIndex + 1], 0, (byte)bits) << (int)bitsRead;
+                }
+
+                return value;
+
+                [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
+                static uint BitFieldExtract(ulong value, byte start, byte length)
+                {
+                    if (Bmi1.X64.IsSupported)
+                        return (uint)Bmi1.X64.BitFieldExtract(value, start, length);
+
+                    uint mask = (1u << length) - 1;
+                    return (uint)((value >> start) & mask);
+                }
             }
 
             public override string ToString()
@@ -378,8 +422,13 @@ namespace Bejeweled
             switch (modeBits)
             {
                 case 0b00000:
-                    data.Mode = 1;
+                    ExtractMode1(ref data, in block);
+                    break;
+                    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+                    static void ExtractMode1(ref DecompressionData data, in Block block)
                     {
+                        data.Mode = 1;
+
                         uint rw = block.GetBits(5, 10);
                         uint rx = block.GetBits(35, 5);
                         uint ry = block.GetBits(65, 5);
@@ -405,6 +454,7 @@ namespace Bejeweled
                         data.A1.G = gy;
                         data.B1.G = gz;
 
+
                         data.A0.B = bw;
                         data.B0.B = bx;
                         data.A1.B = by;
@@ -415,10 +465,14 @@ namespace Bejeweled
                         data.CBits.G = 5;
                         data.CBits.B = 5;
                     }
-                    break;
                 case 0b00001:
-                    data.Mode = 2;
+                    ExtractMode2(ref data, in block);
+                    break;
+                    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+                    static void ExtractMode2(ref DecompressionData data, in Block block)
                     {
+                        data.Mode = 2;
+
                         uint rw = block.GetBits(5, 7);
                         uint rx = block.GetBits(35, 6);
                         uint ry = block.GetBits(65, 6);
@@ -454,10 +508,14 @@ namespace Bejeweled
                         data.CBits.G = 6;
                         data.CBits.B = 6;
                     }
-                    break;
                 case 0b00010:
-                    data.Mode = 3;
+                    ExtractMode3(ref data, in block);
+                    break;
+                    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+                    static void ExtractMode3(ref DecompressionData data, in Block block)
                     {
+                        data.Mode = 3;
+
                         uint rw = block.GetBits(5, 10) | (block.GetBits(40, 1) << 10);
                         uint rx = block.GetBits(35, 5);
                         uint ry = block.GetBits(65, 5);
@@ -493,10 +551,14 @@ namespace Bejeweled
                         data.CBits.G = 4;
                         data.CBits.B = 4;
                     }
-                    break;
                 case 0b00110:
-                    data.Mode = 4;
+                    ExtractMode4(ref data, in block);
+                    break;
+                    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+                    static void ExtractMode4(ref DecompressionData data, in Block block)
                     {
+                        data.Mode = 4;
+
                         uint rw = block.GetBits(5, 10) | (block.GetBits(39, 1) << 10);
                         uint rx = block.GetBits(35, 4);
                         uint ry = block.GetBits(65, 4);
@@ -532,65 +594,70 @@ namespace Bejeweled
                         data.CBits.G = 5;
                         data.CBits.B = 4;
                     }
-                    break;
                 case 0b01010:
-                    data.Mode = 5;
-                    {
-                        {
-                            uint rw = block.GetBits(5, 10) | (block.GetBits(39, 1) << 10);
-                            uint rx = block.GetBits(35, 4);
-                            uint ry = block.GetBits(65, 4);
-                            uint rz = block.GetBits(71, 4);
-
-                            uint gw = block.GetBits(15, 10) | (block.GetBits(49, 1) << 10);
-                            uint gx = block.GetBits(45, 4);
-                            uint gy = block.GetBits(41, 4);
-                            uint gz = block.GetBits(51, 4);
-
-                            uint bw = block.GetBits(25, 10) | (block.GetBits(60, 1) << 10);
-                            uint bx = block.GetBits(55, 5);
-                            uint by = block.GetBits(61, 4) | (block.GetBits(40, 1) << 4);
-                            uint bz = block.GetBits(50, 1) | (block.GetBits(69, 1) << 1) | (block.GetBits(70, 1) << 2) | (block.GetBits(76, 1) << 3) | (block.GetBits(75, 1) << 4);
-
-                            data.A0.R = rw;
-                            data.B0.R = rx;
-                            data.A1.R = ry;
-                            data.B1.R = rz;
-
-                            data.A0.G = gw;
-                            data.B0.G = gx;
-                            data.A1.G = gy;
-                            data.B1.G = gz;
-
-                            data.A0.B = bw;
-                            data.B0.B = bx;
-                            data.A1.B = by;
-                            data.B1.B = bz;
-
-                            data.WBits = 11;
-                            data.CBits.R = 4;
-                            data.CBits.G = 4;
-                            data.CBits.B = 5;
-                        }
-                    }
+                    ExtractMode5(ref data, in block);
                     break;
-                case 0b01110:
-                    data.Mode = 6;
+                    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+                    static void ExtractMode5(ref DecompressionData data, in Block block)
                     {
-                        uint rw = block.GetBits(5, 9);
-                        uint gw = block.GetBits(15, 9);
-                        uint bw = block.GetBits(25, 9);
+                        data.Mode = 5;
 
-                        uint rx = block.GetBits(35, 5);
-                        uint gx = block.GetBits(45, 5);
+                        uint rw = block.GetBits(5, 10) | (block.GetBits(39, 1) << 10);
+                        uint rx = block.GetBits(35, 4);
+                        uint ry = block.GetBits(65, 4);
+                        uint rz = block.GetBits(71, 4);
+
+                        uint gw = block.GetBits(15, 10) | (block.GetBits(49, 1) << 10);
+                        uint gx = block.GetBits(45, 4);
+                        uint gy = block.GetBits(41, 4);
+                        uint gz = block.GetBits(51, 4);
+
+                        uint bw = block.GetBits(25, 10) | (block.GetBits(60, 1) << 10);
                         uint bx = block.GetBits(55, 5);
+                        uint by = block.GetBits(61, 4) | (block.GetBits(40, 1) << 4);
+                        uint bz = block.GetBits(50, 1) | (block.GetBits(69, 1) << 1) | (block.GetBits(70, 1) << 2) | (block.GetBits(76, 1) << 3) | (block.GetBits(75, 1) << 4);
 
+                        data.A0.R = rw;
+                        data.B0.R = rx;
+                        data.A1.R = ry;
+                        data.B1.R = rz;
+
+                        data.A0.G = gw;
+                        data.B0.G = gx;
+                        data.A1.G = gy;
+                        data.B1.G = gz;
+
+                        data.A0.B = bw;
+                        data.B0.B = bx;
+                        data.A1.B = by;
+                        data.B1.B = bz;
+
+                        data.WBits = 11;
+                        data.CBits.R = 4;
+                        data.CBits.G = 4;
+                        data.CBits.B = 5;
+                    }
+                case 0b01110:
+                    ExtractMode6(ref data, in block);
+                    break;
+                    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+                    static void ExtractMode6(ref DecompressionData data, in Block block)
+                    {
+                        data.Mode = 6;
+
+                        uint rw = block.GetBits(5, 9);
+                        uint rx = block.GetBits(35, 5);
                         uint ry = block.GetBits(65, 5);
-                        uint gy = block.GetBits(41, 4) | (block.GetBits(24, 1) << 4);
-                        uint by = block.GetBits(61, 4) | (block.GetBits(14, 1) << 4);
-
                         uint rz = block.GetBits(71, 5);
+
+                        uint gw = block.GetBits(15, 9);
+                        uint gx = block.GetBits(45, 5);
+                        uint gy = block.GetBits(41, 4) | (block.GetBits(24, 1) << 4);
                         uint gz = block.GetBits(51, 4) | (block.GetBits(40, 1) << 4);
+
+                        uint bw = block.GetBits(25, 9);
+                        uint bx = block.GetBits(55, 5);
+                        uint by = block.GetBits(61, 4) | (block.GetBits(14, 1) << 4);
                         uint bz = block.GetBits(50, 1) | (block.GetBits(60, 1) >> 1) | (block.GetBits(70, 1) << 2) | (block.GetBits(76, 1) << 3) | (block.GetBits(34, 1) << 4);
 
                         data.A0.R = rw;
@@ -613,24 +680,27 @@ namespace Bejeweled
                         data.CBits.G = 5;
                         data.CBits.B = 5;
                     }
-                    break;
                 case 0b10010:
-                    data.Mode = 7;
+                    ExtractMode7(ref data, in block);
+                    break;
+                    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+                    static void ExtractMode7(ref DecompressionData data, in Block block)
                     {
+                        data.Mode = 7;
+
                         uint rw = block.GetBits(5, 8);
-                        uint gw = block.GetBits(15, 8);
-                        uint bw = block.GetBits(25, 8);
-
                         uint rx = block.GetBits(35, 6);
-                        uint gx = block.GetBits(45, 5);
-                        uint bx = block.GetBits(55, 5);
-
                         uint ry = block.GetBits(65, 6);
-                        uint gy = block.GetBits(41, 4) | (block.GetBits(24, 1) << 4);
-                        uint by = block.GetBits(61, 4) | (block.GetBits(14, 1) << 4);
-
                         uint rz = block.GetBits(71, 6);
+
+                        uint gw = block.GetBits(15, 8);
+                        uint gx = block.GetBits(45, 5);
+                        uint gy = block.GetBits(41, 4) | (block.GetBits(24, 1) << 4);
                         uint gz = block.GetBits(51, 4) | (block.GetBits(13, 1) << 4);
+
+                        uint bw = block.GetBits(25, 8);
+                        uint bx = block.GetBits(55, 5);
+                        uint by = block.GetBits(61, 4) | (block.GetBits(14, 1) << 4);
                         uint bz = block.GetBits(50, 1) | (block.GetBits(60, 1) >> 1) | (block.GetBits(23, 1) << 2) | (block.GetBits(33, 1) << 3) | (block.GetBits(34, 1) << 4);
 
                         data.A0.R = rw;
@@ -653,24 +723,27 @@ namespace Bejeweled
                         data.CBits.G = 5;
                         data.CBits.B = 5;
                     }
-                    break;
                 case 0b10110:
-                    data.Mode = 8;
+                    ExtractMode8(ref data, in block);
+                    break;
+                    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+                    static void ExtractMode8(ref DecompressionData data, in Block block)
                     {
+                        data.Mode = 8;
+
                         uint rw = block.GetBits(5, 8);
-                        uint gw = block.GetBits(15, 8);
-                        uint bw = block.GetBits(25, 8);
-
                         uint rx = block.GetBits(35, 5);
-                        uint gx = block.GetBits(45, 6);
-                        uint bx = block.GetBits(55, 5);
-
                         uint ry = block.GetBits(65, 5);
-                        uint gy = block.GetBits(41, 4) | (block.GetBits(24, 1) << 4) | (block.GetBits(23, 1) << 5);
-                        uint by = block.GetBits(61, 4) | (block.GetBits(14, 1) << 4);
-
                         uint rz = block.GetBits(71, 5);
+
+                        uint gw = block.GetBits(15, 8);
+                        uint gx = block.GetBits(45, 6);
+                        uint gy = block.GetBits(41, 4) | (block.GetBits(24, 1) << 4) | (block.GetBits(23, 1) << 5);
                         uint gz = block.GetBits(51, 4) | (block.GetBits(40, 1) << 4) | (block.GetBits(33, 1) << 5);
+
+                        uint bw = block.GetBits(25, 8);
+                        uint bx = block.GetBits(55, 5);
+                        uint by = block.GetBits(61, 4) | (block.GetBits(14, 1) << 4);
                         uint bz = block.GetBits(13, 1) | (block.GetBits(60, 1) >> 1) | (block.GetBits(70, 1) << 2) | (block.GetBits(76, 1) << 3) | (block.GetBits(34, 1) << 4);
 
                         data.A0.R = rw;
@@ -693,24 +766,27 @@ namespace Bejeweled
                         data.CBits.G = 6;
                         data.CBits.B = 5;
                     }
-                    break;
                 case 0b11010:
-                    data.Mode = 9;
+                    ExtractMode9(ref data, in block);
+                    break;
+                    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+                    static void ExtractMode9(ref DecompressionData data, in Block block)
                     {
+                        data.Mode = 9;
+
                         uint rw = block.GetBits(5, 8);
-                        uint gw = block.GetBits(15, 8);
-                        uint bw = block.GetBits(25, 8);
-
                         uint rx = block.GetBits(35, 5);
-                        uint gx = block.GetBits(45, 5);
-                        uint bx = block.GetBits(55, 6);
-
                         uint ry = block.GetBits(65, 5);
-                        uint gy = block.GetBits(41, 4) | (block.GetBits(24, 1) << 4);
-                        uint by = block.GetBits(61, 4) | (block.GetBits(14, 1) << 4) | (block.GetBits(23, 1) << 5);
-
                         uint rz = block.GetBits(71, 5);
+
+                        uint gw = block.GetBits(15, 8);
+                        uint gx = block.GetBits(45, 5);
+                        uint gy = block.GetBits(41, 4) | (block.GetBits(24, 1) << 4);
                         uint gz = block.GetBits(51, 4) | (block.GetBits(40, 1) << 4);
+
+                        uint bw = block.GetBits(25, 8);
+                        uint bx = block.GetBits(55, 6);
+                        uint by = block.GetBits(61, 4) | (block.GetBits(14, 1) << 4) | (block.GetBits(23, 1) << 5);
                         uint bz = block.GetBits(13, 1) | (block.GetBits(60, 1) >> 1) | (block.GetBits(70, 1) << 2) | (block.GetBits(76, 1) << 3) | (block.GetBits(34, 1) << 4) | (block.GetBits(33, 1) << 5);
 
                         data.A0.R = rw;
@@ -733,24 +809,27 @@ namespace Bejeweled
                         data.CBits.G = 5;
                         data.CBits.B = 6;
                     }
-                    break;
                 case 0b11110:
-                    data.Mode = 10;
+                    ExtractMode10(ref data, in block);
+                    break;
+                    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+                    static void ExtractMode10(ref DecompressionData data, in Block block)
                     {
+                        data.Mode = 10;
+
                         uint rw = block.GetBits(5, 6);
-                        uint gw = block.GetBits(15, 6);
-                        uint bw = block.GetBits(25, 6);
-
                         uint rx = block.GetBits(35, 6);
-                        uint gx = block.GetBits(45, 6);
-                        uint bx = block.GetBits(55, 6);
-
                         uint ry = block.GetBits(65, 6);
-                        uint gy = block.GetBits(41, 4) | (block.GetBits(24, 1) << 4) | (block.GetBits(21, 1) << 5);
-                        uint by = block.GetBits(61, 4) | (block.GetBits(14, 1) << 4) | (block.GetBits(22, 1) << 5);
-
                         uint rz = block.GetBits(71, 6);
+
+                        uint gw = block.GetBits(15, 6);
+                        uint gx = block.GetBits(45, 6);
+                        uint gy = block.GetBits(41, 4) | (block.GetBits(24, 1) << 4) | (block.GetBits(21, 1) << 5);
                         uint gz = block.GetBits(51, 4) | (block.GetBits(11, 1) << 4) | (block.GetBits(31, 1) << 5);
+
+                        uint bw = block.GetBits(25, 6);
+                        uint bx = block.GetBits(55, 6);
+                        uint by = block.GetBits(61, 4) | (block.GetBits(14, 1) << 4) | (block.GetBits(22, 1) << 5);
                         uint bz = block.GetBits(12, 1) | (block.GetBits(13, 1) << 1) | (block.GetBits(23, 1) << 2) | (block.GetBits(32, 1) << 3) | (block.GetBits(34, 1) << 4) | (block.GetBits(33, 1) << 5);
 
                         data.A0.R = rw;
@@ -773,16 +852,21 @@ namespace Bejeweled
                         data.CBits.G = 6;
                         data.CBits.B = 6;
                     }
-                    break;
                 case 0b00011:
-                    data.Mode = 11;
+                    ExtractMode11(ref data, in block);
+                    break;
+                    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+                    static void ExtractMode11(ref DecompressionData data, in Block block)
                     {
-                        uint rw = block.GetBits(5, 10);
-                        uint gw = block.GetBits(15, 10);
-                        uint bw = block.GetBits(25, 10);
+                        data.Mode = 11;
 
+                        uint rw = block.GetBits(5, 10);
                         uint rx = block.GetBits(35, 10);
+
+                        uint gw = block.GetBits(15, 10);
                         uint gx = block.GetBits(45, 10);
+
+                        uint bw = block.GetBits(25, 10);
                         uint bx = block.GetBits(55, 10);
 
                         data.A0.R = rw;
@@ -805,16 +889,21 @@ namespace Bejeweled
                         data.CBits.G = 10;
                         data.CBits.B = 10;
                     }
-                    break;
                 case 0b00111:
-                    data.Mode = 12;
+                    ExtractMode12(ref data, in block);
+                    break;
+                    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+                    static void ExtractMode12(ref DecompressionData data, in Block block)
                     {
-                        uint rw = block.GetBits(5, 10) | (block.GetBits(44, 1) << 10);
-                        uint gw = block.GetBits(15, 10) | (block.GetBits(54, 1) << 10);
-                        uint bw = block.GetBits(25, 10) | (block.GetBits(64, 1) << 10);
+                        data.Mode = 12;
 
+                        uint rw = block.GetBits(5, 10) | (block.GetBits(44, 1) << 10);
                         uint rx = block.GetBits(35, 9);
+
+                        uint gw = block.GetBits(15, 10) | (block.GetBits(54, 1) << 10);
                         uint gx = block.GetBits(45, 9);
+
+                        uint bw = block.GetBits(25, 10) | (block.GetBits(64, 1) << 10);
                         uint bx = block.GetBits(55, 9);
 
                         data.A0.R = rw;
@@ -837,16 +926,21 @@ namespace Bejeweled
                         data.CBits.G = 9;
                         data.CBits.B = 9;
                     }
-                    break;
                 case 0b01011:
-                    data.Mode = 13;
+                    ExtractMode13(ref data, in block);
+                    break;
+                    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+                    static void ExtractMode13(ref DecompressionData data, in Block block)
                     {
-                        uint rw = block.GetBits(5, 10) | (block.GetBits(44, 1) << 10) | (block.GetBits(43, 1) << 11);
-                        uint gw = block.GetBits(15, 10) | (block.GetBits(54, 1) << 10) | (block.GetBits(53, 1) << 11);
-                        uint bw = block.GetBits(25, 10) | (block.GetBits(64, 1) << 10) | (block.GetBits(63, 1) << 11);
+                        data.Mode = 13;
 
+                        uint rw = block.GetBits(5, 10) | (block.GetBits(44, 1) << 10) | (block.GetBits(43, 1) << 11);
                         uint rx = block.GetBits(35, 8);
+
+                        uint gw = block.GetBits(15, 10) | (block.GetBits(54, 1) << 10) | (block.GetBits(53, 1) << 11);
                         uint gx = block.GetBits(45, 8);
+
+                        uint bw = block.GetBits(25, 10) | (block.GetBits(64, 1) << 10) | (block.GetBits(63, 1) << 11);
                         uint bx = block.GetBits(55, 8);
 
                         data.A0.R = rw;
@@ -869,10 +963,14 @@ namespace Bejeweled
                         data.CBits.G = 8;
                         data.CBits.B = 8;
                     }
-                    break;
                 case 0b01111:
-                    data.Mode = 14;
+                    ExtractMode14(ref data, in block);
+                    break;
+                    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+                    static void ExtractMode14(ref DecompressionData data, in Block block)
                     {
+                        data.Mode = 14;
+
                         uint rw = block.GetBits(5, 10) |
                             (block.GetBits(44, 1) << 10) |
                             (block.GetBits(43, 1) << 11) |
@@ -880,6 +978,8 @@ namespace Bejeweled
                             (block.GetBits(41, 1) << 13) |
                             (block.GetBits(40, 1) << 14) |
                             (block.GetBits(39, 1) << 15);
+                        uint rx = block.GetBits(35, 4);
+
                         uint gw = block.GetBits(15, 10) |
                             (block.GetBits(54, 1) << 10) |
                             (block.GetBits(53, 1) << 11) |
@@ -887,6 +987,8 @@ namespace Bejeweled
                             (block.GetBits(51, 1) << 13) |
                             (block.GetBits(50, 1) << 14) |
                             (block.GetBits(49, 1) << 15);
+                        uint gx = block.GetBits(45, 4);
+
                         uint bw = block.GetBits(25, 10) |
                             (block.GetBits(64, 1) << 10) |
                             (block.GetBits(63, 1) << 11) |
@@ -894,9 +996,6 @@ namespace Bejeweled
                             (block.GetBits(61, 1) << 13) |
                             (block.GetBits(60, 1) << 14) |
                             (block.GetBits(59, 1) << 15);
-
-                        uint rx = block.GetBits(35, 4);
-                        uint gx = block.GetBits(45, 4);
                         uint bx = block.GetBits(55, 4);
 
                         data.A0.R = rw;
@@ -919,7 +1018,6 @@ namespace Bejeweled
                         data.CBits.G = 4;
                         data.CBits.B = 4;
                     }
-                    break;
                 default:
                     throw new Exception();
             }
@@ -963,7 +1061,7 @@ namespace Bejeweled
                 for (int i = 0; i < 16; i++)
                 {
                     int bits = (i == 0 || IndexFixups[shape] == i) ? 2 : 3;
-                    data.Indices16[i] = (byte)block.GetBits(index, bits);
+                    data.Indices16[i] = (byte)block.GetBits((byte)index, (byte)bits);
                     index += bits;
                 }
             }
@@ -973,7 +1071,7 @@ namespace Bejeweled
                 for (int i = 0; i < 16; i++)
                 {
                     int bits = i == 0 ? 3 : 4;
-                    data.Indices16[i] = (byte)block.GetBits(index, bits);
+                    data.Indices16[i] = (byte)block.GetBits((byte)index, (byte)bits);
                     index += bits;
                 }
             }

@@ -2425,12 +2425,21 @@ namespace OpenTK.Platform.Native.Windows
                         // So we want to create an empty blur area so we
                         // can get a completely transparent window.
                         // - Noggin_bops 2024-10-31
-                        IntPtr region = Win32.CreateRectRgn(0, 0, -1, -1);
+                        // FIXME: Framebuffer transparency doesn't work properly
+                        // on hybrid GPU setups. There are things to try but
+                        // they don't work consistently.
+                        // See: https://github.com/opentk/opentk/issues/1894#issuecomment-4463749334
+                        // - Noggin_bops 2026-05-15
+                        IntPtr region = Win32.CreateRectRgn(-1, -1, 0, 0);
                         Win32.DWM_BLURBEHIND bb = default;
                         bb.dwFlags = DWMBB.Enable | DWMBB.BlurRegion;
                         bb.fEnable = 1;
                         bb.hRgnBlur = region;
-                        Win32.DwmEnableBlurBehindWindow(hwnd.HWnd, in bb);
+                        int result = Win32.DwmEnableBlurBehindWindow(hwnd.HWnd, in bb);
+                        if (result != Win32.S_OK)
+                        {
+                            throw new Win32Exception(result);
+                        }
                         Win32.DeleteObject(region);
                         hwnd.FramebufferTransparencyEnabled = true;
                         break;

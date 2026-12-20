@@ -46,10 +46,10 @@ namespace Bejeweled
             AppDomain.CurrentDomain.UnhandledException += CurrentDomain_UnhandledException;
 
 #if RELEASE
-#else
-            Logger = new DebugLogger();
-#endif
             Logger = new DebugFileLogger("Bejeweled_debug.log");
+#else
+            Logger = new TraceLogger();
+#endif
 
             //Directory.SetCurrentDirectory(Path.GetDirectoryName(typeof(Program).Assembly.Location)!);
 

@@ -136,7 +136,7 @@ namespace BejeweledStandalone
             Box2i workArea = Toolkit.Display.GetWorkArea(display);
             Toolkit.Window.SetClientBounds(splashWindow, (workArea.Width - 512) / 2, (workArea.Height - 512) / 2, 512, 512);
             Toolkit.Window.SetBorderStyle(splashWindow, WindowBorderStyle.Borderless);
-            Toolkit.Window.SetAlwaysOnTop(splashWindow, true);
+            //Toolkit.Window.SetAlwaysOnTop(splashWindow, true);
             Toolkit.Window.SetTransparencyMode(splashWindow, WindowTransparencyMode.TransparentFramebuffer);
             Toolkit.Window.SetCursor(splashWindow, Toolkit.Cursor.Create(SystemCursorType.Default));
 
